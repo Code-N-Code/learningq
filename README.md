@@ -167,7 +167,8 @@ the account identifier with `EmailNormalizer`, and hashes the password for both 
 and duplicate submissions. It then invokes a separate `UserRegistrationWriter`
 bean, whose `@Transactional` method creates and flushes an unverified user with time
 from the injectable UTC `Clock`. No password or profile of an existing account is
-updated. No authentication is established and no email is sent.
+updated. No authentication is established. Milestone 10 now adds token issuance
+and an email delivery attempt after the account transaction commits.
 
 The coordinator uses `Propagation.NEVER` to reject ambient transactions. An email
 unique-constraint failure can therefore be handled only after the writer's own
@@ -201,7 +202,7 @@ token using its `header_name` when posting JSON:
 
 The response does not confirm account existence, return account data, or claim an
 email was sent. Signup leaves the account unverified and does not log in the
-caller. Verification email delivery is deferred to milestone 10. Invalid fields
+caller. Verification email delivery is described under milestone 10 below. Invalid fields
 return 400 `VALIDATION_FAILED`; missing/malformed JSON and unknown fields return
 400 `MALFORMED_REQUEST`. Missing, invalid, or mismatched-session CSRF tokens return
 403 `CSRF_INVALID` before registration runs. Unexpected database failures remain
@@ -270,10 +271,10 @@ usable. Do not catch and suppress token failures inside that transaction. Bulk
 token updates flush pending changes but keep the user's managed entity attached;
 previously loaded token entities may be stale and must not authorize operations.
 
-Signup does not issue tokens yet. There are no new public endpoints or emails,
-and CSRF handling is unchanged. HTTP mapping for the token exception belongs
-with the future verification/reset endpoints. No login is established by issuance
-or consumption.
+Milestone 10 below connects issuance to signup and email delivery. There are no
+public token consumption endpoints yet, and CSRF handling is unchanged. HTTP
+mapping for the token exception belongs with the future verification/reset
+endpoints. No login is established by issuance or consumption.
 
 Run generation, issuance, and configuration tests without database credentials:
 
@@ -298,3 +299,82 @@ verified, check successful consumption, replay, malformed/unknown inputs, wrong
 purpose, expiry at the exact boundary, replacement, concurrent consumption,
 issuance racing with consumption, and rollback together with an account change.
 Run the full `./mvnw verify` against the designated development/test MariaDB.
+
+# Registration verification email (milestone 10)
+
+Signup now persists an `email_verification` token with the new account in the
+same transaction. `UserRegistrationWriter` publishes a redacted in-memory
+`VerificationEmailRequested` event. `VerificationEmailSender` handles it only
+AFTER_COMMIT using Spring's transaction-bound events:
+https://docs.spring.io/spring-framework/reference/7.0/data-access/transaction/event.html
+Rollback, validation failure and duplicate-account signup send no email.
+
+Messages contain UTF-8 plain-text and HTML alternatives, an HTTPS verification
+link and the UTC expiry. Sender defaults to `LearningQ <support@icodencode.com>`.
+`app.links-base-url` defaults to `https://icodencode.com`; its value is validated
+as an HTTPS origin, without credentials, path, query or fragment. Links always use
+`/verify-email?token=...`, never the incoming request's Host header. Configure
+`LINKS_BASE_URL`, `MAIL_FROM` and `MAIL_SENDER_NAME` to override those defaults.
+
+Delivery is synchronous after commit, bounded by the SMTP timeouts. A delivery
+error logs a fixed failure category, without the recipient, exception messages, message
+body, credentials, token or link. Signup still returns its generic 202, leaving
+the account and token intact. There is no automatic retry or durable outbox:
+process failure after commit can lose delivery. Resend/recovery is milestone 12
+and is not available yet; duplicate signup deliberately does not resend.
+
+Email verification itself is milestone 11. Email links do not yet verify an
+account, and clicking a link must never consume it on GET. The website fallback
+screen and Android App Links handling have not been deployed or implemented here.
+The selected `icodencode.com` domain is currently a testing destination only.
+
+## Local capture (default)
+
+The default application settings send to localhost port 1025 without SMTP
+authentication, SSL or STARTTLS. Start the pinned, localhost-only Mailpit service:
+
+```sh
+docker compose -f compose.mail.yaml up -d
+```
+
+Start the app with the existing development/test DB variables and, for local HTTP,
+`SESSION_COOKIE_SECURE=false`. Do not activate the `hostinger` profile. Fetch CSRF
+and submit a signup using a fresh email address; inspect the message at
+http://localhost:8025. Mailpit captures messages without delivering to recipients.
+Stop capture with `docker compose -f compose.mail.yaml down`.
+Image/reference: https://github.com/axllent/mailpit/releases/tag/v1.34.0
+
+## Hostinger delivery
+
+The `hostinger` profile uses `smtp.hostinger.com:465` with implicit SSL, SMTP
+authentication and hostname verification. STARTTLS is disabled on that port.
+These match Hostinger's published settings:
+https://www.hostinger.com/support/1575756-how-to-get-email-account-configuration-details-for-hostinger-email/
+
+For zsh, in the same terminal as the DB settings, enter the mailbox password
+without placing it in shell history:
+
+```sh
+export MAIL_USERNAME='support@icodencode.com'
+export MAIL_FROM='support@icodencode.com'
+export MAIL_SENDER_NAME='LearningQ'
+export LINKS_BASE_URL='https://icodencode.com'
+read -rs 'MAIL_PASSWORD?Hostinger mailbox password: '; echo
+export MAIL_PASSWORD
+export SESSION_COOKIE_SECURE=false
+./mvnw spring-boot:run -Dspring-boot.run.profiles=hostinger
+```
+
+Use `SESSION_COOKIE_SECURE=false` only for local HTTP; keep secure cookies for
+HTTPS. Supply the mailbox credential locally rather than committing it. SMTP
+host, port and username can be overridden using `MAIL_HOST`, `MAIL_PORT` and
+`MAIL_USERNAME`. Restart the app to switch profiles/settings. Missing password
+configuration fails Hostinger profile startup; SMTP connectivity is checked when
+sending, not at startup. Unset `MAIL_PASSWORD` when finished.
+
+Do not activate Hostinger in automated tests or export it through a global
+`SPRING_PROFILES_ACTIVE`: registration tests create multiple accounts and would
+attempt real sends. Keep the default local capture settings for those tests.
+Per the user's preference, automated tests and live SMTP delivery were not run
+for milestone 10. Build compilation alone does not prove provider acceptance,
+inbox delivery, rollback suppression or delivery-failure behavior.
