@@ -378,3 +378,36 @@ attempt real sends. Keep the default local capture settings for those tests.
 Per the user's preference, automated tests and live SMTP delivery were not run
 for milestone 10. Build compilation alone does not prove provider acceptance,
 inbox delivery, rollback suppression or delivery-failure behavior.
+
+# Cloud Run container preparation
+
+`Dockerfile` builds the application with the Maven wrapper and Java 25, then copies
+only the executable JAR into a Java 25 JRE image running as a non-root user.
+Tests are deliberately not run during image creation; run your checks separately.
+No database or SMTP connection is needed to build. `.dockerignore` allows only
+the required build inputs and excludes local credential files and build output.
+
+From this directory, with Docker available, build an image for Cloud Run's
+Linux x86-64 platform (including when building on an Apple Silicon Mac):
+
+```sh
+docker build --platform linux/amd64 -t learningq:local .
+```
+
+The container listens on all interfaces and uses Cloud Run's injected `PORT`
+through the existing `server.port=${PORT:8080}` setting. Base images use the
+Java-25 `noble` tags; pin image digests when reproducible release builds are needed.
+Runtime contract: https://docs.cloud.google.com/run/docs/container-contract
+
+At deployment, select your runtime service account and inject `DB_URL`,
+`DB_USERNAME`, `DB_PASSWORD` and `MAIL_PASSWORD` from their Secret Manager versions.
+Set `SPRING_PROFILES_ACTIVE=hostinger` and `SESSION_COOKIE_SECURE=true` as ordinary
+Cloud Run environment variables. The Hostinger profile supplies the SMTP defaults;
+sender and links default to `support@icodencode.com` and `https://icodencode.com`.
+Do not pass credentials as Docker build arguments or bake them into the image.
+
+Container preparation does not configure database networking or session sharing.
+Sessions are currently in memory and cannot be relied on across instance changes;
+JDBC session persistence remains pending. An image build alone does not establish
+that the service is ready for public use. No container build, automated tests,
+cloud deployment or commit was performed while adding these files.

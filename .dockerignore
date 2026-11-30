@@ -1,0 +1,24 @@
+# Send only Maven build inputs and application source as build context.
+**
+!Dockerfile
+!.dockerignore
+!pom.xml
+!mvnw
+!.mvn/
+!.mvn/wrapper/
+!.mvn/wrapper/maven-wrapper.properties
+!src/
+!src/main/
+!src/main/**
+
+# Local credentials must never reach the image builder.
+**/.env
+**/.env.*
+**/application-secrets.properties
+**/application-*-secrets.properties
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*credentials*.json
+**/*service-account*.json
