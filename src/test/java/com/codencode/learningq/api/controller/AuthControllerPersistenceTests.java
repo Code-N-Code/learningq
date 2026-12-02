@@ -10,6 +10,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import com.codencode.learningq.api.dto.CsrfResponse;
+import jakarta.servlet.http.Cookie;
 import com.codencode.learningq.repository.UserRepository;
 import com.codencode.learningq.security.PasswordService;
 import org.junit.jupiter.api.AfterEach;
@@ -19,7 +20,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mock.web.MockHttpSession;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.session.jdbc.JdbcIndexedSessionRepository;
+import org.springframework.session.Session;
+import org.springframework.session.web.http.CookieSerializer;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import tools.jackson.databind.json.JsonMapper;
@@ -43,15 +47,21 @@ class AuthControllerPersistenceTests {
     private static final String SIGNUP = "/api/v1/auth/signup";
     private static final String PASSWORD = " private Test passphrase! ";
     private final List<String> testEmails = new ArrayList<>();
+    private final List<String> testSessionIds = new ArrayList<>();
 
     @Autowired MockMvc mvc;
     @Autowired JsonMapper mapper;
     @Autowired UserRepository users;
     @Autowired PasswordService passwords;
     @Autowired JdbcTemplate jdbc;
+    @Autowired JdbcIndexedSessionRepository sessions;
+    @Autowired CookieSerializer cookieSerializer;
 
     @AfterEach
     void removeOnlyTestAccounts() {
+        for (String sessionId : testSessionIds) {
+            sessions.deleteById(sessionId);
+        }
         for (String email : testEmails) {
             users.findByEmailNormalized(email).ifPresent(user -> users.deleteById(user.getId()));
         }
@@ -86,8 +96,10 @@ class AuthControllerPersistenceTests {
         assertNull(unchanged.getEmailVerifiedAt());
         assertEquals(0L, unchanged.getAuthVersion());
         assertEquals(1L, accountCount(email));
-        assertNull(bootstrap.session().getAttribute("SPRING_SECURITY_CONTEXT"));
-        mvc.perform(get("/api/v1/users/me").session(bootstrap.session()))
+        Session persistedSession = sessions.findById(bootstrap.sessionId());
+        assertNotNull(persistedSession);
+        assertNull(persistedSession.getAttribute("SPRING_SECURITY_CONTEXT"));
+        mvc.perform(get("/api/v1/users/me").cookie(bootstrap.cookie()))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -95,16 +107,18 @@ class AuthControllerPersistenceTests {
     void invalidInputAndMissingCsrfDoNotCreateAnAccount() throws Exception {
         String email = email();
         Bootstrap bootstrap = bootstrap();
-        mvc.perform(post(SIGNUP).session(bootstrap.session())
+        mvc.perform(post(SIGNUP).cookie(bootstrap.cookie())
                         .header(bootstrap.token().headerName(), bootstrap.token().token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body(email, "short", "Learner")))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-        mvc.perform(post(SIGNUP).contentType(MediaType.APPLICATION_JSON)
+        MvcResult missingCsrf = mvc.perform(post(SIGNUP).contentType(MediaType.APPLICATION_JSON)
                         .content(body(email, PASSWORD, "Learner")))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("CSRF_INVALID"));
+                .andExpect(jsonPath("$.code").value("CSRF_INVALID"))
+                .andReturn();
+        trackSessionCookie(missingCsrf);
         assertEquals(0L, accountCount(email));
     }
 
@@ -139,7 +153,7 @@ class AuthControllerPersistenceTests {
     }
 
     private MvcResult signup(Bootstrap bootstrap, String email, String password, String name) throws Exception {
-        return mvc.perform(post(SIGNUP).session(bootstrap.session())
+        return mvc.perform(post(SIGNUP).cookie(bootstrap.cookie())
                         .header(bootstrap.token().headerName(), bootstrap.token().token())
                         .contentType(MediaType.APPLICATION_JSON).content(body(email, password, name)))
                 .andExpect(status().isAccepted())
@@ -158,9 +172,26 @@ class AuthControllerPersistenceTests {
     private Bootstrap bootstrap() throws Exception {
         MvcResult result = mvc.perform(get("/api/v1/auth/csrf"))
                 .andExpect(status().isOk()).andReturn();
-        var session = (MockHttpSession) result.getRequest().getSession(false);
-        assertNotNull(session);
-        return new Bootstrap(session, mapper.readValue(result.getResponse().getContentAsString(), CsrfResponse.class));
+        Cookie cookie = trackSessionCookie(result);
+        assertNotNull(cookie);
+        String sessionId = resolveSessionId(cookie);
+        assertNotNull(sessions.findById(sessionId));
+        return new Bootstrap(cookie, sessionId,
+                mapper.readValue(result.getResponse().getContentAsString(), CsrfResponse.class));
+    }
+
+    private Cookie trackSessionCookie(MvcResult result) {
+        Cookie cookie = result.getResponse().getCookie("SESSION");
+        if (cookie != null) testSessionIds.add(resolveSessionId(cookie));
+        return cookie;
+    }
+
+    private String resolveSessionId(Cookie cookie) {
+        // Let the configured serializer decode the wire cookie (Base64 by
+        // default); its value is not necessarily the raw database SESSION_ID.
+        var request = new MockHttpServletRequest();
+        request.setCookies(cookie);
+        return cookieSerializer.readCookieValues(request).getFirst();
     }
 
     private long accountCount(String email) {
@@ -173,6 +204,6 @@ class AuthControllerPersistenceTests {
         return email;
     }
 
-    private record Bootstrap(MockHttpSession session, CsrfResponse token) {
+    private record Bootstrap(Cookie cookie, String sessionId, CsrfResponse token) {
     }
 }

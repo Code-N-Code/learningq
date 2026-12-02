@@ -86,9 +86,10 @@ grant route permission. Re-fetching in an existing session does not invalidate i
 previously returned tokens. Spring masks request tokens, so their strings can
 differ between fetches even when they correspond to the same stored session token.
 
-Sessions currently use servlet memory: an app restart or expired session requires
-a new token and session. JDBC sessions remain deferred until their tables are
-migrated. Fetch a fresh token after login/logout once those features are added.
+Sessions now use shared MariaDB storage through Spring Session JDBC (milestone 13).
+An application restart does not discard valid persisted sessions. An expired session
+requires a new CSRF token and session. Fetch a fresh token after login/logout once
+those features are added. The session cookie is named `SESSION` with path `/`.
 For local HTTP clients, set `SESSION_COOKIE_SECURE=false`; retain secure cookies
 for production HTTPS. Keep CSRF tokens and cookies out of logs and URLs.
 
@@ -415,9 +416,9 @@ Cloud Run environment variables. The Hostinger profile supplies the SMTP default
 sender and links default to `support@icodencode.com` and `https://icodencode.com`.
 Do not pass credentials as Docker build arguments or bake them into the image.
 
-Container preparation does not configure database networking or session sharing.
-Sessions are currently in memory and cannot be relied on across instance changes;
-JDBC session persistence remains pending. An image build alone does not establish
+Container preparation does not configure database networking. Milestone 13 adds
+shared JDBC sessions; all instances must use the same database and cookie settings.
+An image build alone does not establish
 that the service is ready for public use. No container build, automated tests,
 cloud deployment or commit was performed while adding these files.
 
@@ -470,7 +471,7 @@ for existing accounts; use milestone 12's resend endpoint instead.
 
 At the user's request, automated tests were not added or run. Maven packaging
 with tests skipped passed; database rollback and concurrency behavior still need
-verification. Website CORS is described below; JDBC sessions remain pending.
+verification. Website CORS and JDBC sessions are described below.
 The backend must be redeployed before new endpoints/configuration are available.
 No deployment or commit was made.
 
@@ -539,9 +540,8 @@ check rejection. In the hosted website, reopen a fresh email link and inspect th
 GET CSRF, OPTIONS preflight and POST verification in browser network tools. CORS
 headers should also be present on API errors for allowed website requests.
 
-This enables browser communication; resend is described below, while rate limits
-and shared sessions remain pending. Sessions are still in memory, so Cloud Run instance changes can lose
-the CSRF session. No automated tests, live endpoint checks, deployment or commits
+This enables browser communication; resend and shared JDBC sessions are described
+below, while rate limits remain pending. No automated tests, live endpoint checks, deployment or commits
 were performed for this change. Maven packaging with tests skipped is the build
 check; preflight and browser behavior still need validation after redeployment.
 
@@ -604,4 +604,96 @@ rollback, SMTP-failure recovery, and concurrent resend/verification behavior.
 The website has not gained a resend form/button in this backend milestone. No
 database migration is required. Compilation/packaging with test execution skipped
 is the build check; automated tests and live email/database operations were not
-run. No deployment or commit was made. Shared database sessions remain pending.
+run. No deployment or commit was made. Shared database sessions are described below.
+
+# Persist HTTP sessions with JDBC (milestone 13)
+
+Spring Session JDBC is now enabled by removing the exclusion of Boot's
+`JdbcSessionAutoConfiguration`. The existing `spring-boot-starter-session-jdbc`
+dependency supplies the repository and request filter; no hand-written session
+entity, repository or `@EnableJdbcHttpSession` is needed. The filter replaces
+servlet-memory `HttpSession` storage with the shared MariaDB datasource.
+
+Flyway `V3__create_spring_session_tables.sql` copies the MySQL schema from the
+exact resolved `spring-session-jdbc` 4.1.1 JAR:
+`org/springframework/session/jdbc/schema-mysql.sql`. It creates:
+
+| Table | Purpose |
+| --- | --- |
+| `SPRING_SESSION` | Session IDs, creation/access/expiry times, idle timeout and optional principal name. |
+| `SPRING_SESSION_ATTRIBUTES` | Serialized session attributes, including the anonymous session's CSRF token. |
+
+The framework's CHAR(36) IDs, BLOB attributes, indexes and cascading attribute
+deletion are preserved exactly. These tables are separate from `users` and
+`auth_tokens`; no raw account password or email/reset token is put in them.
+Session IDs and CSRF attributes are credentials: do not expose/log the table data.
+`spring.session.jdbc.initialize-schema=never` keeps Flyway as the only schema
+owner. Boot's JDBC-session initialization dependency detector ensures the
+repository is created after database initialization, including Flyway migrations.
+Do not edit V3 after it has been applied to a shared database.
+
+Settings:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `SESSION_IDLE_TIMEOUT` | `7d` | Server-side inactivity expiry for newly created sessions. |
+| `SESSION_COOKIE_MAX_AGE` | `30d` | Browser/client cookie lifetime, not an absolute server-side lifetime. |
+| `SESSION_COOKIE_SECURE` | `true` | Cookie is sent only over HTTPS; set false only for local HTTP. |
+| `SESSION_CLEANUP_CRON` | `0 * * * * *` | Delete expired sessions every minute while an instance's scheduler runs. |
+
+The cookie is explicitly named `SESSION`, path `/`, HttpOnly, SameSite=Lax and
+host-only. Boot applies these servlet-cookie settings to Spring Session's cookie
+serializer. The wire cookie is Base64-encoded by default, so it is not necessarily
+the literal `SESSION_ID` value stored in SQL. Clients must preserve it unchanged.
+CSRF response JSON/header handling is unchanged. The repository uses ON_SAVE
+flushing and ON_SET_ATTRIBUTE attribute tracking; connection pooling remains shared
+with application queries. There is no cross-request instance-local session cache.
+
+A cookie plus its persisted CSRF attribute can now be used after application
+restart or on another instance using the same database and cookie configuration,
+provided the session is still valid. Expired sessions are rejected when loaded;
+that does not depend on the cleanup scheduler having deleted their rows yet.
+Cloud Run can pause CPU or scale to zero, so scheduled cleanup is best-effort
+while running, not a guaranteed wall-clock retention job. More robust maintenance
+remains part of the later cleanup milestone.
+
+This milestone persists anonymous CSRF sessions; it does not log in users.
+The future login principal must carry `authenticated_at` as the UTC time of
+successful authentication. Milestone 14 must enforce the proposed 30-day absolute
+TTL from that time on authenticated requests, without extending it during ordinary
+activity. Cookie Max-Age alone does not enforce this. The absolute-TTL setting is
+intentionally still inactive until that consuming authentication code exists.
+
+Existing pre-migration servlet-memory sessions cannot be imported. After deploying
+this revision, obtain a fresh CSRF token and `SESSION` cookie; the old `JSESSIONID`
+cookie is not a JDBC session. Subsequent restarts should preserve the new session.
+Deploy the new revision consistently and make sure every instance uses the same
+MariaDB. Session storage does not require a new Secret Manager secret.
+
+Manual development checks (no email delivery needed):
+
+1. Start against the development/test MariaDB and check that Flyway V3 succeeds.
+2. GET `/api/v1/auth/csrf` and retain its cookie and token in Postman.
+3. Restart the application with the same database and cookie settings. Without
+   fetching another token, POST `{}` to `/api/v1/auth/signup` with the original
+   cookie and CSRF header. Expect 400 `VALIDATION_FAILED`, meaning CSRF passed;
+   403 `CSRF_INVALID` would indicate the session/token was not accepted. The empty
+   body object creates no account and sends no mail.
+4. Repeat with the GET on one local instance and the POST on another (different
+   ports, same hostname/database). Send the same cookie/token to both instances.
+5. In a separate test run, set `SESSION_IDLE_TIMEOUT=5s`, create a fresh session,
+   wait beyond its idle expiry, then try the same POST. Expect 403 `CSRF_INVALID`.
+   Restore the normal timeout afterward. Existing rows retain their recorded
+   per-session idle timeout; create a new session when changing this setting.
+
+The existing `AuthControllerPersistenceTests` fixture now uses actual session
+cookies instead of injecting `MockHttpSession`, checks that sessions were persisted,
+and removes only its own session IDs during cleanup. MVC slice tests still use
+mock sessions because they do not run the database-backed session filter.
+Application and test compilation are checked with `./mvnw -DskipTests package`.
+No automated tests, database migration execution, restart/multi-instance checks,
+deployment or commits were performed here; run the full suite and manual checks
+against your development/test environment before deploying.
+
+References: https://docs.spring.io/spring-boot/reference/web/spring-session.html
+and https://docs.spring.io/spring-session/reference/configuration/jdbc.html
