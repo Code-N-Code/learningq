@@ -40,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Import(RegistrationPersistenceTests.FixedTime.class)
 class RegistrationPersistenceTests {
     private static final Instant NOW = Instant.parse("2026-10-31T01:02:03.123456Z");
-    private static final String PASSWORD = "test-only passphrase";
+    private static final String PASSWORD = "Test-only passphrase!";
     private final List<String> testEmails = new ArrayList<>();
 
     @Autowired RegistrationService registration;
@@ -81,7 +81,7 @@ class RegistrationPersistenceTests {
         var original = users.findByEmailNormalized(email).orElseThrow();
 
         SignupResponse duplicate = registration.register(new SignupRequest(
-                email.toUpperCase(Locale.ROOT), "different test passphrase", "Replacement"));
+                email.toUpperCase(Locale.ROOT), "Different test passphrase!", "Replacement"));
 
         assertEquals(first, duplicate);
         var unchanged = users.findByEmailNormalized(email).orElseThrow();

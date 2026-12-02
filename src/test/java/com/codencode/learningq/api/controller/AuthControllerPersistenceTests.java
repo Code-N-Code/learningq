@@ -41,7 +41,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class AuthControllerPersistenceTests {
     private static final String SIGNUP = "/api/v1/auth/signup";
-    private static final String PASSWORD = " private test passphrase ";
+    private static final String PASSWORD = " private Test passphrase! ";
     private final List<String> testEmails = new ArrayList<>();
 
     @Autowired MockMvc mvc;
@@ -74,7 +74,7 @@ class AuthControllerPersistenceTests {
         assertTrue(passwords.matches(PASSWORD, original.getPasswordHash()));
         assertFalse(passwords.matches(PASSWORD.trim(), original.getPasswordHash()));
 
-        MvcResult duplicate = signup(bootstrap, email, "replacement passphrase", "Replacement");
+        MvcResult duplicate = signup(bootstrap, email, "Replacement passphrase!", "Replacement");
         assertEquals(first.getResponse().getContentAsString(), duplicate.getResponse().getContentAsString());
         var unchanged = users.findByEmailNormalized(email).orElseThrow();
         assertEquals(original.getId(), unchanged.getId());
@@ -122,7 +122,7 @@ class AuthControllerPersistenceTests {
             });
             var second = workers.submit(() -> {
                 start.await();
-                return signup(secondSession, email.toUpperCase(Locale.ROOT), "second test passphrase", "Second")
+                return signup(secondSession, email.toUpperCase(Locale.ROOT), "Second test passphrase!", "Second")
                         .getResponse().getContentAsString();
             });
             start.countDown();
@@ -133,7 +133,7 @@ class AuthControllerPersistenceTests {
         }
         assertEquals(1L, accountCount(email));
         var user = users.findByEmailNormalized(email).orElseThrow();
-        assertTrue(passwords.matches("First".equals(user.getDisplayName()) ? PASSWORD : "second test passphrase",
+        assertTrue(passwords.matches("First".equals(user.getDisplayName()) ? PASSWORD : "Second test passphrase!",
                 user.getPasswordHash()));
         assertNull(user.getEmailVerifiedAt());
     }

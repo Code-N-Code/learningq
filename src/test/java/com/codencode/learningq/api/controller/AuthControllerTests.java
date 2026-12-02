@@ -46,7 +46,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AuthControllerTests {
     private static final String SIGNUP = "/api/v1/auth/signup";
     private static final String BODY = """
-            {"email":" Learner@Example.com ","password":" private passphrase ","display_name":" Learner "}
+            {"email":" Learner@Example.com ","password":" private Passphrase! ","display_name":" Learner "}
             """;
 
     @Autowired MockMvc mvc;
@@ -73,7 +73,7 @@ class AuthControllerTests {
         var request = ArgumentCaptor.forClass(SignupRequest.class);
         verify(registration).register(request.capture());
         assertEquals("Learner@Example.com", request.getValue().email());
-        assertEquals(" private passphrase ", request.getValue().password());
+        assertEquals(" private Passphrase! ", request.getValue().password());
         assertEquals("Learner", request.getValue().displayName());
         assertNull(bootstrap.session().getAttribute("SPRING_SECURITY_CONTEXT"));
         mvc.perform(get("/api/v1/users/me").session(bootstrap.session()))
@@ -83,7 +83,7 @@ class AuthControllerTests {
     @Test
     void displayNameCanBeOmitted() throws Exception {
         mvc.perform(signup(bootstrap()).content("""
-                        {"email":"learner@example.com","password":"private passphrase"}
+                        {"email":"learner@example.com","password":"private Passphrase!"}
                         """))
                 .andExpect(status().isAccepted());
         var request = ArgumentCaptor.forClass(SignupRequest.class);
@@ -96,10 +96,10 @@ class AuthControllerTests {
         Bootstrap bootstrap = bootstrap();
         String[][] cases = {
                 {"{}", "email"},
-                {"{\"email\":\"private-email-marker\",\"password\":\"private passphrase\"}", "email"},
+                {"{\"email\":\"private-email-marker\",\"password\":\"private Passphrase!\"}", "email"},
                 {"{\"email\":\"learner@example.com\",\"password\":\"private\"}", "password"},
                 {"{\"email\":\"learner@example.com\",\"password\":null}", "password"},
-                {"{\"email\":\"learner@example.com\",\"password\":\"private passphrase\",\"display_name\":\" \"}",
+                {"{\"email\":\"learner@example.com\",\"password\":\"private Passphrase!\",\"display_name\":\" \"}",
                         "display_name"}
         };
         for (String[] invalid : cases) {

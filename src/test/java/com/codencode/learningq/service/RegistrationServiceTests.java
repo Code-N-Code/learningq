@@ -99,7 +99,7 @@ class RegistrationServiceTests {
     }
 
     private static SignupRequest request() {
-        return new SignupRequest(" Learner@Example.com ", " test-password ", " Learner ");
+        return new SignupRequest(" Learner@Example.com ", " Test-password! ", " Learner ");
     }
 
     private static DataIntegrityViolationException constraintFailure(String name) {

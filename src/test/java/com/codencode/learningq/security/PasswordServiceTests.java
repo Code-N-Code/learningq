@@ -6,6 +6,7 @@ import com.codencode.learningq.config.PasswordConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -19,9 +20,21 @@ class PasswordServiceTests {
     @Autowired
     PasswordService passwords;
 
+    @Autowired
+    PasswordEncoder encoder;
+
+    @Test
+    void existingPasswordsCanMatchWithoutTheNewCompositionRequirements() {
+        String legacyPassword = "lowercase legacy password";
+        String storedHash = encoder.encode(legacyPassword);
+
+        assertTrue(passwords.matches(legacyPassword, storedHash));
+        assertThrows(IllegalArgumentException.class, () -> passwords.encodeNewPassword(legacyPassword));
+    }
+
     @Test
     void argon2idHashUsesConfiguredParametersAndFitsTheDatabaseColumn() {
-        String raw = "test-only long passphrase";
+        String raw = "Test-only long passphrase!";
         String encoded = passwords.encodeNewPassword(raw);
 
         assertTrue(encoded.startsWith("$argon2id$v=19$m=19456,t=2,p=1$"));
@@ -31,12 +44,12 @@ class PasswordServiceTests {
         assertEquals(16, Base64.getDecoder().decode(parts[4]).length);
         assertEquals(32, Base64.getDecoder().decode(parts[5]).length);
         assertTrue(passwords.matches(raw, encoded));
-        assertFalse(passwords.matches("wrong test-only passphrase", encoded));
+        assertFalse(passwords.matches("wrong Test-only passphrase!", encoded));
     }
 
     @Test
     void repeatedEncodingUsesDifferentRandomSalts() {
-        String raw = "test-only long passphrase";
+        String raw = "Test-only long passphrase!";
         String first = passwords.encodeNewPassword(raw);
         String second = passwords.encodeNewPassword(raw);
 
@@ -48,7 +61,7 @@ class PasswordServiceTests {
 
     @Test
     void surroundingSpacesAreSignificant() {
-        String raw = " test-only passphrase ";
+        String raw = " Test-only passphrase! ";
         String encoded = passwords.encodeNewPassword(raw);
 
         assertTrue(passwords.matches(raw, encoded));
@@ -57,12 +70,12 @@ class PasswordServiceTests {
 
     @Test
     void unicodeMaximumLengthAndSuffixesBeyond72BytesArePreserved() {
-        String raw = "🚀".repeat(128);
+        String raw = "A" + "🚀".repeat(127);
         String encoded = passwords.encodeNewPassword(raw);
 
         assertTrue(passwords.matches(raw, encoded));
-        assertFalse(passwords.matches("🚀".repeat(127) + "a", encoded));
-        assertFalse(passwords.matches("🚀".repeat(127), encoded));
+        assertFalse(passwords.matches("A" + "🚀".repeat(126) + "a", encoded));
+        assertFalse(passwords.matches("A" + "🚀".repeat(126), encoded));
     }
 
     @Test
@@ -74,12 +87,12 @@ class PasswordServiceTests {
 
     @Test
     void verificationRejectsMissingAndOversizedInput() {
-        String encoded = passwords.encodeNewPassword("test-only long passphrase");
+        String encoded = passwords.encodeNewPassword("Test-only long passphrase!");
 
         assertFalse(passwords.matches(null, encoded));
         assertFalse(passwords.matches("", encoded));
         assertFalse(passwords.matches("a".repeat(129), encoded));
-        assertFalse(passwords.matches("test-only long passphrase", null));
-        assertFalse(passwords.matches("test-only long passphrase", ""));
+        assertFalse(passwords.matches("Test-only long passphrase!", null));
+        assertFalse(passwords.matches("Test-only long passphrase!", ""));
     }
 }

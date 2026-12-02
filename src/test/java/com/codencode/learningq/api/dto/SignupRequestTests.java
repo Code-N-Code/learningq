@@ -32,7 +32,7 @@ class SignupRequestTests {
 
     @Test
     void trimsEmailAndDisplayNameButPreservesPasswordExactly() {
-        String password = " private password ";
+        String password = " private Password! ";
         SignupRequest request = new SignupRequest(" Learner@Example.com ", password, " Learner ");
         assertTrue(validator.validate(request).isEmpty());
         assertEquals("Learner@Example.com", request.email());
@@ -44,7 +44,7 @@ class SignupRequestTests {
 
     @Test
     void optionalDisplayNameCanBeMissing() {
-        SignupRequest request = new SignupRequest("learner@example.com", "test-password", null);
+        SignupRequest request = new SignupRequest("learner@example.com", "Test-password!", null);
         assertTrue(validator.validate(request).isEmpty());
         assertNull(request.displayName());
     }
@@ -53,27 +53,27 @@ class SignupRequestTests {
     void rejectsMissingMalformedNonAsciiAndOversizedEmail() {
         for (String email : new String[] {null, " ", "not-an-email", "léarner@example.com", "a\r\nb@example.com",
                 "a".repeat(243) + "@example.com"}) {
-            assertTrue(invalidFields(new SignupRequest(email, "test-password", null)).contains("email"));
+            assertTrue(invalidFields(new SignupRequest(email, "Test-password!", null)).contains("email"));
         }
     }
 
     @Test
     void passwordPolicyCountsUnicodeAndRejectsMalformedSurrogates() {
-        for (String password : new String[] {null, "", "a".repeat(11), "a".repeat(129),
-                "a".repeat(12) + '\uD800'}) {
+        for (String password : new String[] {null, "", "A!" + "a".repeat(5), "A!" + "a".repeat(127),
+                "A!" + "a".repeat(6) + '\uD800'}) {
             assertTrue(invalidFields(new SignupRequest("learner@example.com", password, null)).contains("password"));
         }
-        for (String password : new String[] {"a".repeat(12), "🚀".repeat(128)}) {
+        for (String password : new String[] {"A!" + "a".repeat(6), "A" + "🚀".repeat(127)}) {
             assertTrue(validator.validate(new SignupRequest("learner@example.com", password, null)).isEmpty());
         }
     }
 
     @Test
     void displayNameUsesCodePointLimitAndRejectsBlankOrInvalidUnicode() {
-        assertTrue(validator.validate(new SignupRequest("learner@example.com", "test-password",
+        assertTrue(validator.validate(new SignupRequest("learner@example.com", "Test-password!",
                 "🚀".repeat(80))).isEmpty());
         for (String name : new String[] {" ", "\t", "🚀".repeat(81), "name" + '\uD800'}) {
-            assertTrue(invalidFields(new SignupRequest("learner@example.com", "test-password", name))
+            assertTrue(invalidFields(new SignupRequest("learner@example.com", "Test-password!", name))
                     .contains("displayName"));
         }
     }

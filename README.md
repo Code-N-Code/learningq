@@ -42,8 +42,8 @@ Clients should use codes rather than parsing messages. Main codes are:
 | `REQUEST_FAILED` | Other framework request errors; the HTTP status and headers are preserved. |
 | `INTERNAL_ERROR` | Server error; exception details are not exposed. |
 
-Field codes are `REQUIRED`, `INVALID_EMAIL`, `INVALID_SIZE`, `INVALID_FORMAT`, and
-`INVALID_VALUE`. Error messages come from a fixed allowlist rather than validator
+Field codes are `REQUIRED`, `INVALID_EMAIL`, `INVALID_SIZE`, `INVALID_FORMAT`,
+`INVALID_PASSWORD`, and `INVALID_VALUE`. Error messages come from a fixed allowlist rather than validator
 messages, exception messages or rejected values. Future custom constraints use
 `INVALID_VALUE` until explicitly assigned a safe public code/message.
 
@@ -120,14 +120,21 @@ and `PasswordService.matches(rawPassword, storedHash)` for verification. Never p
 raw passwords to the user entity or repository. Signup uses these components;
 the login endpoint is deferred to its own milestone.
 
-New passwords must contain 12 to 128 Unicode code points. The 12-character minimum
-is a product tradeoff for lower signup friction; it is below NIST's 15-character
-minimum for password-only authentication. Spaces, punctuation and
-Unicode are accepted without uppercase/digit/symbol requirements. No trimming,
-case conversion, Unicode normalization or truncation occurs. Malformed Unicode is
-rejected to prevent different inputs being converted to replacement characters.
-Verification bounds input size but does not reapply the current minimum length,
-so a future minimum-length increase need not lock out older accounts.
+New passwords must contain 8 to 128 Unicode code points, including at least one
+uppercase letter and one special character. Special characters are Unicode
+punctuation or symbols, such as `!`, `@`, `#`, currency symbols or emoji. Uppercase
+Unicode letters also qualify. Spaces are preserved and count toward length, but
+whitespace, control characters and combining marks do not satisfy the special
+character rule. Lowercase letters and digits are not mandatory.
+
+This is the user's selected signup policy for lower signup friction; the composition
+rules do not guarantee password strength or replace compromised-password checks
+and rate limiting. No trimming, case conversion, Unicode normalization or truncation
+occurs. Malformed Unicode is rejected to prevent replacement-character collisions.
+Hash verification only bounds input and checks the stored hash; it does not reapply
+new-password composition rules, so existing accounts remain able to authenticate.
+The API returns the fixed `INVALID_PASSWORD` field code with the current policy
+description for password validation failures, without echoing submitted values.
 
 `PasswordConfig` registers Spring Security's `Argon2PasswordEncoder` using Argon2id
 with a 16-byte random salt, 32-byte hash, 19 MiB memory, two iterations and one lane.
@@ -158,10 +165,11 @@ Password tests run without database variables:
 `SignupRequest` accepts `email`, `password`, and optional `display_name`. Its record
 constructor trims the delivery email and supplied display name, but leaves the
 password untouched. Validation requires a nonblank, valid printable-ASCII email
-of at most 254 characters, the shared 12-128-code-point password policy, and an
+of at most 254 characters, the shared 8-128-code-point password policy (one uppercase
+letter and one special character required), and an
 optional nonblank display name of at most 80 Unicode code points. Its `toString()`
-redacts all request fields. Custom constraints use the error handler's existing
-safe `INVALID_VALUE` fallback until a more specific public mapping is introduced.
+redacts all request fields. Password failures use `INVALID_PASSWORD`; the custom
+display-name constraint uses the safe `INVALID_VALUE` fallback.
 
 `RegistrationService.register` validates again at the service boundary, normalizes
 the account identifier with `EmailNormalizer`, and hashes the password for both new
@@ -189,7 +197,7 @@ token using its `header_name` when posting JSON:
 ```json
 {
   "email": "learner@example.com",
-  "password": "a long example passphrase",
+  "password": "Example passphrase!",
   "display_name": "Learner"
 }
 ```

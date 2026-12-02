@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 
 import com.codencode.learningq.service.InvalidAuthTokenException;
+import com.codencode.learningq.security.PasswordPolicy;
 
 import org.springframework.beans.TypeMismatchException;
 import org.springframework.http.HttpHeaders;
@@ -104,6 +105,8 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         if (constraintCodes != null) {
             for (String constraint : constraintCodes) {
                 switch (constraint) {
+                    case "ValidPassword":
+                        return new FieldViolation(safeField(field), "INVALID_PASSWORD", PasswordPolicy.REQUIREMENTS_MESSAGE);
                     case "NotNull", "NotBlank", "NotEmpty":
                         return new FieldViolation(safeField(field), "REQUIRED", "This field is required.");
                     case "Email":

@@ -22,8 +22,8 @@ public class PasswordService {
         if (!PasswordPolicy.canVerify(password) || encodedPassword == null || encodedPassword.isBlank()) {
             return false;
         }
-        // Verification need not reapply the current minimum length: a future policy
-        // increase must not automatically lock out accounts using an older policy.
+        // Verification does not reapply length minimums or composition rules:
+        // policy changes must not lock out accounts using an older policy.
         return encoder.matches(password, encodedPassword);
     }
 }
