@@ -5,8 +5,12 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
+import com.codencode.learningq.service.InvalidAuthTokenException;
+
 import org.springframework.beans.TypeMismatchException;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
@@ -68,6 +72,15 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         // Discard Spring's default body: exception details and validation messages
         // may contain submitted passwords, tokens or other rejected values.
         return super.handleExceptionInternal(exception, problem, headers, status, request);
+    }
+
+    @ExceptionHandler(InvalidAuthTokenException.class)
+    public ResponseEntity<Object> handleInvalidAuthToken(InvalidAuthTokenException exception) {
+        return ResponseEntity.badRequest()
+                .cacheControl(CacheControl.noStore())
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(problem(HttpStatus.BAD_REQUEST, "INVALID_AUTH_TOKEN",
+                        "The authentication link is invalid or no longer available."));
     }
 
     @ExceptionHandler(Exception.class)

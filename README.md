@@ -52,7 +52,8 @@ test-only endpoints; security configuration tests run with the real filters enab
 
 # Security baseline
 
-GET `/api/v1/auth/csrf` and POST `/api/v1/auth/signup` are permitted anonymously.
+GET `/api/v1/auth/csrf`, POST `/api/v1/auth/signup` and
+POST `/api/v1/auth/verify-email` are permitted anonymously.
 All other routes are denied, including for authenticated callers,
 until explicit permissions are added with each feature. Form login, HTTP Basic,
 default logout, and saved-request caching are disabled. CSRF stays enabled.
@@ -97,7 +98,7 @@ curl -i -c /tmp/learningq-dev-cookies.txt http://localhost:8080/api/v1/auth/csrf
 ```
 
 The cookie file contains session credentials; remove it when finished. Signup is
-the only permitted write endpoint and still requires the matching session and CSRF
+one of the permitted write endpoints and still requires the matching session and CSRF
 header. Security tests also submit the returned token to a denied route: 401 after
 passing CSRF demonstrates token acceptance without granting route permission.
 Missing/wrong-session tokens produce 403 `CSRF_INVALID`.
@@ -179,7 +180,7 @@ message for successful new/duplicate requests. Equal hash work reduces a timing
 discrepancy; it does not guarantee identical response times or replace rate limits.
 
 `AuthController` exposes POST `/api/v1/auth/signup` with `@Valid @RequestBody`.
-Only this exact POST route is permitted by the signup security rule; CSRF remains
+Only this exact POST route is permitted by the signup-specific security rule; CSRF remains
 enabled. No new migration is required.
 
 After fetching GET `/api/v1/auth/csrf`, keep its session cookie and send the returned
@@ -271,10 +272,10 @@ usable. Do not catch and suppress token failures inside that transaction. Bulk
 token updates flush pending changes but keep the user's managed entity attached;
 previously loaded token entities may be stale and must not authorize operations.
 
-Milestone 10 below connects issuance to signup and email delivery. There are no
-public token consumption endpoints yet, and CSRF handling is unchanged. HTTP
-mapping for the token exception belongs with the future verification/reset
-endpoints. No login is established by issuance or consumption.
+Milestone 10 below connects issuance to signup and email delivery. Milestone 11
+adds public email verification and maps `InvalidAuthTokenException` to a generic
+400 `INVALID_AUTH_TOKEN`. Password-reset endpoints remain pending. CSRF handling
+is unchanged. No login is established by issuance or consumption.
 
 Run generation, issuance, and configuration tests without database credentials:
 
@@ -323,10 +324,9 @@ the account and token intact. There is no automatic retry or durable outbox:
 process failure after commit can lose delivery. Resend/recovery is milestone 12
 and is not available yet; duplicate signup deliberately does not resend.
 
-Email verification itself is milestone 11. Email links do not yet verify an
-account, and clicking a link must never consume it on GET. The website fallback
-screen and Android App Links handling have not been deployed or implemented here.
-The selected `icodencode.com` domain is currently a testing destination only.
+Email verification itself is described under milestone 11 below. Clicking a link
+must never consume it on GET; the website must submit an explicit POST. Website
+hosting and Android App Links are separate from this backend implementation.
 
 ## Local capture (default)
 
@@ -411,3 +411,56 @@ Sessions are currently in memory and cannot be relied on across instance changes
 JDBC session persistence remains pending. An image build alone does not establish
 that the service is ready for public use. No container build, automated tests,
 cloud deployment or commit was performed while adding these files.
+
+# Email verification (milestone 11)
+
+POST `/api/v1/auth/verify-email` accepts only this JSON body:
+
+```json
+{"token":"<raw verification token from the email link>"}
+```
+
+Fetch GET `/api/v1/auth/csrf` first. Keep its session cookie and send its token in
+the returned header (`X-CSRF-TOKEN`) on the POST. The email token in the JSON body
+and the CSRF token in the header are different credentials. Neither belongs in
+logs. `VerifyEmailRequest.toString()` redacts the submitted value, and validation
+does not trim or normalize it. Unknown fields remain rejected globally.
+
+`EmailVerificationController` delegates to `EmailVerificationService.verify()`.
+Its transaction calls the existing token service with `EMAIL_VERIFICATION`, which
+locks the account and conditionally consumes a currently unused, unexpired token.
+The verification service loads that same managed account, rejects an already
+verified account, sets `email_verified_at` and `updated_at` using the UTC `Clock`,
+then flushes. The user lock is held until commit. A failure rolls back both the
+token's `used_at` and the account update. No migration is needed: these columns
+already exist. No authentication is established and no login cookie is created.
+
+Responses:
+
+| Status | Meaning |
+| --- | --- |
+| 204, no body | Email verified; response has `Cache-Control: no-store`. |
+| 400 `VALIDATION_FAILED` | Missing/blank token or incorrect token length/format. |
+| 400 `MALFORMED_REQUEST` | Missing/malformed JSON, invalid JSON types or unknown fields. |
+| 400 `INVALID_AUTH_TOKEN` | Unknown, expired, used, replaced or wrong-purpose token; also already-verified account. |
+| 403 `CSRF_INVALID` | Missing or invalid session-bound CSRF token. |
+| 500 `INTERNAL_ERROR` | Unexpected failure; verification must not be reported successful. |
+
+The token error is deliberately generic and uses `application/problem+json` with
+`Cache-Control: no-store`; it never returns the token or account details. A
+verification replay does not change the original verification timestamp. There
+is no GET verification handler: opening/scanning the email link must not mutate
+the account. The website already accepts a 204 response as success.
+
+For Postman after deploying the new backend, submit a fresh signup, copy the
+token from its email link, fetch CSRF, and POST the body above to
+`https://api.icodencode.com/api/v1/auth/verify-email`. Check that `users.email_verified_at`
+and `auth_tokens.used_at` were populated; a replay should return 400. Do not use
+an old expired link as the successful-verification check. Signup does not resend
+for existing accounts, and the resend endpoint is still pending.
+
+At the user's request, automated tests were not added or run. Maven packaging
+with tests skipped passed; database rollback and concurrency behavior still need
+verification. This change does not add CORS or JDBC sessions. Browser verification
+from `icodencode.com` still needs those follow-ups, and the backend must be
+redeployed before the new endpoint is available. No deployment or commit was made.

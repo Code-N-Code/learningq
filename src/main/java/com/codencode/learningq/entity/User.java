@@ -89,6 +89,14 @@ public class User {
         }
     }
 
+    public void verifyEmail(Instant now) {
+        Instant verifiedAt = databaseTime(now);
+        if (emailVerifiedAt == null) {
+            emailVerifiedAt = verifiedAt;
+            updatedAt = verifiedAt;
+        }
+    }
+
     private static String requireText(String value, String field) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(field + " is required");
