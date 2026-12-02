@@ -16,6 +16,10 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     @Query("select u from User u where u.id = :id")
     Optional<User> findByIdForUpdate(@Param("id") UUID id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.emailNormalized = :emailNormalized")
+    Optional<User> findByEmailNormalizedForUpdate(@Param("emailNormalized") String emailNormalized);
+
     Optional<User> findByEmailNormalized(String emailNormalized);
 
     boolean existsByEmailNormalized(String emailNormalized);

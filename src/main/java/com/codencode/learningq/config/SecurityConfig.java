@@ -29,6 +29,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/auth/csrf").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/signup").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/verify-email").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/resend-verification").permitAll()
                         .anyRequest().denyAll())
                 .csrf(Customizer.withDefaults())
                 .exceptionHandling(exceptions -> exceptions
@@ -48,6 +49,7 @@ public class SecurityConfig {
         source.registerCorsConfiguration("/api/v1/auth/csrf", websiteCors("GET", properties));
         source.registerCorsConfiguration("/api/v1/auth/signup", websiteCors("POST", properties));
         source.registerCorsConfiguration("/api/v1/auth/verify-email", websiteCors("POST", properties));
+        source.registerCorsConfiguration("/api/v1/auth/resend-verification", websiteCors("POST", properties));
         return source;
     }
 

@@ -53,7 +53,8 @@ test-only endpoints; security configuration tests run with the real filters enab
 # Security baseline
 
 GET `/api/v1/auth/csrf`, POST `/api/v1/auth/signup` and
-POST `/api/v1/auth/verify-email` are permitted anonymously.
+POST `/api/v1/auth/verify-email` and POST `/api/v1/auth/resend-verification`
+are permitted anonymously.
 All other routes are denied, including for authenticated callers,
 until explicit permissions are added with each feature. Form login, HTTP Basic,
 default logout, and saved-request caching are disabled. CSRF stays enabled.
@@ -329,8 +330,8 @@ Delivery is synchronous after commit, bounded by the SMTP timeouts. A delivery
 error logs a fixed failure category, without the recipient, exception messages, message
 body, credentials, token or link. Signup still returns its generic 202, leaving
 the account and token intact. There is no automatic retry or durable outbox:
-process failure after commit can lose delivery. Resend/recovery is milestone 12
-and is not available yet; duplicate signup deliberately does not resend.
+process failure after commit can lose delivery. Resend/recovery is available
+through milestone 12's endpoint below; duplicate signup deliberately does not resend.
 
 Email verification itself is described under milestone 11 below. Clicking a link
 must never consume it on GET; the website must submit an explicit POST. Website
@@ -465,7 +466,7 @@ token from its email link, fetch CSRF, and POST the body above to
 `https://api.icodencode.com/api/v1/auth/verify-email`. Check that `users.email_verified_at`
 and `auth_tokens.used_at` were populated; a replay should return 400. Do not use
 an old expired link as the successful-verification check. Signup does not resend
-for existing accounts, and the resend endpoint is still pending.
+for existing accounts; use milestone 12's resend endpoint instead.
 
 At the user's request, automated tests were not added or run. Maven packaging
 with tests skipped passed; database rollback and concurrency behavior still need
@@ -498,7 +499,8 @@ configured local development. No Secret Manager entry is needed for this setting
 
 CORS is limited
 to GET `/api/v1/auth/csrf`, POST `/api/v1/auth/signup` and POST
-`/api/v1/auth/verify-email`. Allowed request headers are `Content-Type`, `Accept`
+`/api/v1/auth/verify-email`, plus POST `/api/v1/auth/resend-verification`.
+Allowed request headers are `Content-Type`, `Accept`
 and `X-CSRF-TOKEN`; credentials are enabled so the browser can retain and send the
 API's session cookie. Preflight results can be cached for 600 seconds. There are
 no wildcard origins/headers, origin patterns, or globally permitted OPTIONS routes.
@@ -537,8 +539,69 @@ check rejection. In the hosted website, reopen a fresh email link and inspect th
 GET CSRF, OPTIONS preflight and POST verification in browser network tools. CORS
 headers should also be present on API errors for allowed website requests.
 
-This enables browser communication; it does not add resend, rate limits or shared
-sessions. Sessions are still in memory, so Cloud Run instance changes can lose
+This enables browser communication; resend is described below, while rate limits
+and shared sessions remain pending. Sessions are still in memory, so Cloud Run instance changes can lose
 the CSRF session. No automated tests, live endpoint checks, deployment or commits
 were performed for this change. Maven packaging with tests skipped is the build
 check; preflight and browser behavior still need validation after redeployment.
+
+# Resend verification email (milestone 12)
+
+POST `/api/v1/auth/resend-verification` accepts a required ASCII email address,
+trimmed and validated with the same rules as signup (maximum 254 characters):
+
+```json
+{"email":"learner@example.com"}
+```
+
+Fetch GET `/api/v1/auth/csrf` first, retain its session cookie and supply the
+returned token in `X-CSRF-TOKEN`. The new POST is anonymously permitted, but CSRF
+remains required. It is also included in the existing configured website CORS
+allowlist; no wildcard origin or globally allowed OPTIONS route was added.
+
+Valid requests return HTTP 202, `Cache-Control: no-store`, and exactly:
+
+```json
+{"message":"Your verification email request has been processed."}
+```
+
+The response is the same for an unknown email, an already-verified account and an
+unverified account. It neither discloses account state nor claims that mail was
+delivered. Invalid email fields return 400 `VALIDATION_FAILED`; malformed JSON,
+missing bodies and unknown fields use the existing 400 `MALFORMED_REQUEST` response.
+Missing/invalid CSRF is rejected with 403 before the resend service runs.
+
+`ResendVerificationService` revalidates at its service boundary, normalizes the
+email and uses `UserRepository.findByEmailNormalizedForUpdate()` to lock the
+matching account before checking its verification state. This is the same user
+row locked by token issuance and email verification, so concurrent operations
+serialize. Unknown accounts are not created. Verified accounts get no token or
+mail. Unverified accounts get a new `EMAIL_VERIFICATION` token using the existing
+token service; earlier unused verification tokens are expired in the same
+transaction. Password-reset tokens and the account's password/profile are untouched.
+
+The email event uses the stored delivery email, not the submitted address. The
+existing listener attempts delivery only after a successful commit, using the
+configured trusted HTTPS link origin and verification path. The raw token is
+never stored or returned by the API. Request/event `toString()` values are redacted.
+Database failures roll back token replacement and do not send mail. Unexpected
+database errors remain server failures, rather than being presented as success.
+
+If SMTP delivery fails, the transaction stays committed, the account remains
+unverified and the generic 202 response is preserved. Another resend request can
+recover from that failure by issuing a fresh token. Only the latest issued token
+is valid; email arrival order is not guaranteed. Delivery is still synchronous,
+best-effort and not crash-durable. Generic responses do not guarantee equal timing
+for all account states. Authentication rate limiting remains milestone 23.
+
+After rebuilding/redeploying, test from Postman at
+`https://api.icodencode.com/api/v1/auth/resend-verification`, with the JSON body,
+session cookie and CSRF header above. Check that an unverified account receives
+a new link, the previous link is rejected, and the latest link verifies via the
+milestone 11 endpoint. Check matching 202 bodies for unknown and verified accounts,
+rollback, SMTP-failure recovery, and concurrent resend/verification behavior.
+
+The website has not gained a resend form/button in this backend milestone. No
+database migration is required. Compilation/packaging with test execution skipped
+is the build check; automated tests and live email/database operations were not
+run. No deployment or commit was made. Shared database sessions remain pending.
