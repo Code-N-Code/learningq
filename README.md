@@ -461,6 +461,76 @@ for existing accounts, and the resend endpoint is still pending.
 
 At the user's request, automated tests were not added or run. Maven packaging
 with tests skipped passed; database rollback and concurrency behavior still need
-verification. This change does not add CORS or JDBC sessions. Browser verification
-from `icodencode.com` still needs those follow-ups, and the backend must be
-redeployed before the new endpoint is available. No deployment or commit was made.
+verification. Website CORS is described below; JDBC sessions remain pending.
+The backend must be redeployed before new endpoints/configuration are available.
+No deployment or commit was made.
+
+# Website access to the API
+
+The website is hosted at `https://icodencode.com` and calls the backend at
+`https://api.icodencode.com`. `SecurityConfig` now explicitly integrates Spring
+Security's CORS filter ahead of CSRF and authorization:
+https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html
+
+Allowed origins come from `app.cors.allowed-origins`, backed by the
+`CORS_ALLOWED_ORIGINS` environment variable. The default is the exact website
+origin `https://icodencode.com`; there are no website domains embedded in Java.
+`CorsProperties` validates the list at startup and rejects empty lists, invalid
+origins, wildcard values, credentials, paths (including trailing slashes), queries
+and fragments. Each value must be an HTTP(S) origin. To change the list in Cloud
+Run, set its ordinary environment variable and create a new revision, for example:
+
+```text
+CORS_ALLOWED_ORIGINS=https://icodencode.com
+```
+
+Multiple explicitly trusted website origins can be supplied comma-separated.
+Use HTTPS for the hosted website; HTTP origins are supported for explicitly
+configured local development. No Secret Manager entry is needed for this setting.
+
+CORS is limited
+to GET `/api/v1/auth/csrf`, POST `/api/v1/auth/signup` and POST
+`/api/v1/auth/verify-email`. Allowed request headers are `Content-Type`, `Accept`
+and `X-CSRF-TOKEN`; credentials are enabled so the browser can retain and send the
+API's session cookie. Preflight results can be cached for 600 seconds. There are
+no wildcard origins/headers, origin patterns, or globally permitted OPTIONS routes.
+Spring handles valid preflights before session/CSRF/authentication checks; invalid
+origins, methods and headers are rejected. Real POSTs still need valid CSRF.
+
+The origin allowlist contains the website hostname, not the API hostname. Requests
+from local HTML files (`Origin: null`), localhost and `https://www.icodencode.com`
+are not allowed by this configuration. If the website uses `www`, redirect it to
+the selected apex origin or explicitly review/add that exact origin. Postman and
+other clients without an Origin header keep the existing API behavior; CORS is
+browser access control, not authentication or abuse prevention.
+
+The website JavaScript already uses `credentials: "include"` for both CSRF and
+verification requests and reads the token/header name from the CSRF response JSON.
+It does not need to read Set-Cookie (browsers manage that header themselves).
+The API must be called through `https://api.icodencode.com`, and Cloud Run should
+retain `SESSION_COOKIE_SECURE=true`. The existing host-only cookie is sufficient:
+both API calls target the API host. No shared `.icodencode.com` cookie Domain or
+SameSite change is needed for these two HTTPS same-site origins.
+
+After rebuilding and redeploying the backend, inspect a preflight without sending
+an email or consuming a token:
+
+```sh
+curl -i -X OPTIONS 'https://api.icodencode.com/api/v1/auth/verify-email' \
+  -H 'Origin: https://icodencode.com' \
+  -H 'Access-Control-Request-Method: POST' \
+  -H 'Access-Control-Request-Headers: content-type,x-csrf-token'
+```
+
+Expect a successful response with `Access-Control-Allow-Origin:
+https://icodencode.com`, `Access-Control-Allow-Credentials: true`, POST in allowed
+methods, and the requested headers allowed. Repeat with an unrelated Origin to
+check rejection. In the hosted website, reopen a fresh email link and inspect the
+GET CSRF, OPTIONS preflight and POST verification in browser network tools. CORS
+headers should also be present on API errors for allowed website requests.
+
+This enables browser communication; it does not add resend, rate limits or shared
+sessions. Sessions are still in memory, so Cloud Run instance changes can lose
+the CSRF session. No automated tests, live endpoint checks, deployment or commits
+were performed for this change. Maven packaging with tests skipped is the build
+check; preflight and browser behavior still need validation after redeployment.
