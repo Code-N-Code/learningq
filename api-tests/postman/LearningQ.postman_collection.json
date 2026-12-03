@@ -1,0 +1,907 @@
+{
+  "info": {
+    "_postman_id": "5eb9ca71-260f-4874-a11d-07ad3c7c7e29",
+    "name": "LearningQ - implemented authentication APIs",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Portable manual/smoke requests for milestones 8-13. Import an example environment and select it. Default account/email operations are skipped until allow_account_changes=true. Only use your own designated test account/target. Mailbox token capture is manual. No credentials, cookies, or real email tokens are shipped. Tests assert public HTTP behavior; generic 202 is not proof of mail delivery or database correctness. See the accompanying README."
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "(() => {",
+          "    const base = pm.variables.get('base_url');",
+          "    const valid = typeof base === 'string' && (",
+          "        /^https:\\/\\/[A-Za-z0-9.-]+(?::[0-9]+)?$/.test(base) ||",
+          "        /^http:\\/\\/(localhost|127\\.0\\.0\\.1)(?::[0-9]+)?$/.test(base)",
+          "    );",
+          "    if (!valid) {",
+          "        console.warn('Skipped: set base_url to an HTTPS origin or localhost HTTP, without a path or trailing slash.');",
+          "        pm.execution.skipRequest();",
+          "    }",
+          "})();"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "website_origin",
+      "value": "https://icodencode.com",
+      "type": "string"
+    },
+    {
+      "key": "allow_account_changes",
+      "value": "false",
+      "type": "string"
+    },
+    {
+      "key": "test_email",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "test_password",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "display_name",
+      "value": "Postman Learner",
+      "type": "string"
+    },
+    {
+      "key": "verification_token",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "01 Validation and CORS checks",
+      "description": "No account changes or mail are expected with a correct backend. Run this folder alone for initial checks. Requires deployed milestones 11-13 and the CORS configuration. A regression may still produce unexpected effects; use a test target.",
+      "item": [
+        {
+          "name": "01 Get CSRF token",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.unset('_csrf_token');",
+                  "pm.collectionVariables.unset('_csrf_base_url');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Response is not cacheable', () => pm.expect((pm.response.headers.get('Cache-Control') || '').toLowerCase()).to.include('no-store'));",
+                  "",
+                  "pm.test('CSRF response has token and expected header name', () => {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(typeof data.token).to.equal('string');",
+                  "    pm.expect(Boolean(data.token)).to.equal(true);",
+                  "    pm.expect(data.header_name).to.equal('X-CSRF-TOKEN');",
+                  "});",
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (typeof data.token === 'string' && data.token && data.header_name === 'X-CSRF-TOKEN') {",
+                  "        pm.collectionVariables.set('_csrf_token', data.token);",
+                  "        pm.collectionVariables.set('_csrf_base_url', pm.variables.get('base_url'));",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/auth/csrf",
+            "description": "Send first. Saves the masked CSRF request token in private working collection variables. Postman must retain the matching SESSION cookie. A fresh GET invalidates no existing valid token but replaces this collection's saved value."
+          }
+        },
+        {
+          "name": "02 Signup without CSRF is rejected",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+                  "pm.test('Response is not cacheable', () => pm.expect((pm.response.headers.get('Cache-Control') || '').toLowerCase()).to.include('no-store'));",
+                  "pm.test('Safe CSRF_INVALID response', () => {",
+                  "    pm.expect((pm.response.headers.get('Content-Type') || '').toLowerCase()).to.include('application/problem+json');",
+                  "    pm.expect(pm.response.json().code).to.equal('CSRF_INVALID');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/auth/signup",
+            "description": "Deliberately omits the CSRF header. No account creation is expected.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "03 Invalid signup body is rejected",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "",
+                  "const csrfBase = pm.variables.get('base_url');",
+                  "const csrfToken = pm.collectionVariables.get('_csrf_token');",
+                  "if (!csrfToken || pm.collectionVariables.get('_csrf_base_url') !== csrfBase) {",
+                  "    console.warn('Skipped: send a CSRF GET for the current base_url first.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "pm.variables.set('_request_csrf_token', csrfToken);",
+                  "",
+                  "})();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Safe VALIDATION_FAILED response', () => {",
+                  "    pm.expect((pm.response.headers.get('Content-Type') || '').toLowerCase()).to.include('application/problem+json');",
+                  "    pm.expect(pm.response.json().code).to.equal('VALIDATION_FAILED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-TOKEN",
+                "value": "{{_request_csrf_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/auth/signup",
+            "description": "The empty object fails required signup fields after valid CSRF. No account/email operation is expected.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "04 Invalid verification token is rejected",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "",
+                  "const csrfBase = pm.variables.get('base_url');",
+                  "const csrfToken = pm.collectionVariables.get('_csrf_token');",
+                  "if (!csrfToken || pm.collectionVariables.get('_csrf_base_url') !== csrfBase) {",
+                  "    console.warn('Skipped: send a CSRF GET for the current base_url first.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "pm.variables.set('_request_csrf_token', csrfToken);",
+                  "",
+                  "})();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Safe VALIDATION_FAILED response', () => {",
+                  "    pm.expect((pm.response.headers.get('Content-Type') || '').toLowerCase()).to.include('application/problem+json');",
+                  "    pm.expect(pm.response.json().code).to.equal('VALIDATION_FAILED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-TOKEN",
+                "value": "{{_request_csrf_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/auth/verify-email",
+            "description": "Uses a malformed token rather than a real emailed token. Does not verify an account.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"invalid-token\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "05 Invalid resend email is rejected",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "",
+                  "const csrfBase = pm.variables.get('base_url');",
+                  "const csrfToken = pm.collectionVariables.get('_csrf_token');",
+                  "if (!csrfToken || pm.collectionVariables.get('_csrf_base_url') !== csrfBase) {",
+                  "    console.warn('Skipped: send a CSRF GET for the current base_url first.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "pm.variables.set('_request_csrf_token', csrfToken);",
+                  "",
+                  "})();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Safe VALIDATION_FAILED response', () => {",
+                  "    pm.expect((pm.response.headers.get('Content-Type') || '').toLowerCase()).to.include('application/problem+json');",
+                  "    pm.expect(pm.response.json().code).to.equal('VALIDATION_FAILED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-TOKEN",
+                "value": "{{_request_csrf_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/auth/resend-verification",
+            "description": "Validation must reject this address before account lookup or mail delivery.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"not-an-email\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "06 Website preflight is allowed",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Preflight succeeds', () => pm.expect(pm.response.code >= 200 && pm.response.code < 300).to.equal(true));",
+                  "pm.test('Exact website origin is allowed', () => pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.equal(pm.variables.get('website_origin')));",
+                  "pm.test('Credentials are allowed', () => pm.expect(pm.response.headers.get('Access-Control-Allow-Credentials')).to.equal('true'));",
+                  "pm.test('POST and CSRF headers are allowed', () => {",
+                  "    pm.expect((pm.response.headers.get('Access-Control-Allow-Methods') || '').toUpperCase().split(/,\\s*/)).to.include('POST');",
+                  "    const headers = (pm.response.headers.get('Access-Control-Allow-Headers') || '').toLowerCase().split(/,\\s*/);",
+                  "    pm.expect(headers).to.include('content-type');",
+                  "    pm.expect(headers).to.include('x-csrf-token');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "OPTIONS",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{website_origin}}"
+              },
+              {
+                "key": "Access-Control-Request-Method",
+                "value": "POST"
+              },
+              {
+                "key": "Access-Control-Request-Headers",
+                "value": "content-type,x-csrf-token"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/auth/verify-email",
+            "description": "Checks API CORS headers for website_origin. This is not a real-browser cookie or CORS enforcement test."
+          }
+        },
+        {
+          "name": "07 Untrusted website preflight is rejected",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+                  "pm.test('Untrusted origin is not granted access', () => pm.expect(pm.response.headers.has('Access-Control-Allow-Origin')).to.equal(false));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "OPTIONS",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "https://not-your-website.invalid"
+              },
+              {
+                "key": "Access-Control-Request-Method",
+                "value": "POST"
+              },
+              {
+                "key": "Access-Control-Request-Headers",
+                "value": "content-type,x-csrf-token"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/auth/verify-email",
+            "description": "Assumes the backend allowlist does not include https://not-your-website.invalid."
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 Signup and resend - opt in",
+      "description": "Run requests individually against a designated test target/inbox. Requires allow_account_changes=true. Resending invalidates the first signup link.",
+      "item": [
+        {
+          "name": "01 Get CSRF token for account requests",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.unset('_csrf_token');",
+                  "pm.collectionVariables.unset('_csrf_base_url');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Response is not cacheable', () => pm.expect((pm.response.headers.get('Cache-Control') || '').toLowerCase()).to.include('no-store'));",
+                  "",
+                  "pm.test('CSRF response has token and expected header name', () => {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(typeof data.token).to.equal('string');",
+                  "    pm.expect(Boolean(data.token)).to.equal(true);",
+                  "    pm.expect(data.header_name).to.equal('X-CSRF-TOKEN');",
+                  "});",
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (typeof data.token === 'string' && data.token && data.header_name === 'X-CSRF-TOKEN') {",
+                  "        pm.collectionVariables.set('_csrf_token', data.token);",
+                  "        pm.collectionVariables.set('_csrf_base_url', pm.variables.get('base_url'));",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/auth/csrf",
+            "description": "Send first. Saves the masked CSRF request token in private working collection variables. Postman must retain the matching SESSION cookie. A fresh GET invalidates no existing valid token but replaces this collection's saved value."
+          }
+        },
+        {
+          "name": "02 Signup with your test inbox",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "",
+                  "if (String(pm.variables.get('allow_account_changes')).toLowerCase() !== 'true') {",
+                  "    console.warn('Skipped: account/email operations are opt-in. Set allow_account_changes=true only for your test target.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "",
+                  "const csrfBase = pm.variables.get('base_url');",
+                  "const csrfToken = pm.collectionVariables.get('_csrf_token');",
+                  "if (!csrfToken || pm.collectionVariables.get('_csrf_base_url') !== csrfBase) {",
+                  "    console.warn('Skipped: send a CSRF GET for the current base_url first.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "pm.variables.set('_request_csrf_token', csrfToken);",
+                  "",
+                  "const email = pm.variables.get('test_email');",
+                  "const password = pm.variables.get('test_password');",
+                  "if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {",
+                  "    console.warn('Skipped: set test_email to your own test inbox and test_password to a disposable password.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "pm.variables.set('_signup_body', JSON.stringify({ email: email, password: password, display_name: pm.variables.get('display_name') || 'Postman Learner' }));",
+                  "",
+                  "})();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+                  "pm.test('Response is not cacheable', () => pm.expect((pm.response.headers.get('Cache-Control') || '').toLowerCase()).to.include('no-store'));",
+                  "pm.test('Only the generic message is returned', () => pm.expect(pm.response.json()).to.deep.equal({\"message\": \"Your signup request has been processed.\"}));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-TOKEN",
+                "value": "{{_request_csrf_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/auth/signup",
+            "description": "Creates an unverified account and attempts a verification email for a NEW test_email. Existing accounts are unchanged and do not receive another email. Requires allow_account_changes=true and your local test_email/test_password values.",
+            "body": {
+              "mode": "raw",
+              "raw": "{{_signup_body}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "03 Repeat signup - generic response",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "",
+                  "if (String(pm.variables.get('allow_account_changes')).toLowerCase() !== 'true') {",
+                  "    console.warn('Skipped: account/email operations are opt-in. Set allow_account_changes=true only for your test target.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "",
+                  "const csrfBase = pm.variables.get('base_url');",
+                  "const csrfToken = pm.collectionVariables.get('_csrf_token');",
+                  "if (!csrfToken || pm.collectionVariables.get('_csrf_base_url') !== csrfBase) {",
+                  "    console.warn('Skipped: send a CSRF GET for the current base_url first.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "pm.variables.set('_request_csrf_token', csrfToken);",
+                  "",
+                  "const email = pm.variables.get('test_email');",
+                  "const password = pm.variables.get('test_password');",
+                  "if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {",
+                  "    console.warn('Skipped: set test_email to your own test inbox and test_password to a disposable password.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "pm.variables.set('_signup_body', JSON.stringify({ email: email, password: password, display_name: pm.variables.get('display_name') || 'Postman Learner' }));",
+                  "",
+                  "})();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+                  "pm.test('Response is not cacheable', () => pm.expect((pm.response.headers.get('Cache-Control') || '').toLowerCase()).to.include('no-store'));",
+                  "pm.test('Only the generic message is returned', () => pm.expect(pm.response.json()).to.deep.equal({\"message\": \"Your signup request has been processed.\"}));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-TOKEN",
+                "value": "{{_request_csrf_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/auth/signup",
+            "description": "Repeats signup with the same credentials. Expects the same generic response; this does not prove that a duplicate row was prevented. Check the designated test database separately.",
+            "body": {
+              "mode": "raw",
+              "raw": "{{_signup_body}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "04 Resend verification email",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "",
+                  "if (String(pm.variables.get('allow_account_changes')).toLowerCase() !== 'true') {",
+                  "    console.warn('Skipped: account/email operations are opt-in. Set allow_account_changes=true only for your test target.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "",
+                  "const csrfBase = pm.variables.get('base_url');",
+                  "const csrfToken = pm.collectionVariables.get('_csrf_token');",
+                  "if (!csrfToken || pm.collectionVariables.get('_csrf_base_url') !== csrfBase) {",
+                  "    console.warn('Skipped: send a CSRF GET for the current base_url first.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "pm.variables.set('_request_csrf_token', csrfToken);",
+                  "",
+                  "const email = pm.variables.get('test_email');",
+                  "if (typeof email !== 'string' || !email.trim()) {",
+                  "    console.warn('Skipped: set test_email to your own test inbox.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "pm.variables.set('_email_body', JSON.stringify({ email: email }));",
+                  "",
+                  "})();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+                  "pm.test('Response is not cacheable', () => pm.expect((pm.response.headers.get('Cache-Control') || '').toLowerCase()).to.include('no-store'));",
+                  "pm.test('Only the generic message is returned', () => pm.expect(pm.response.json()).to.deep.equal({\"message\": \"Your verification email request has been processed.\"}));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-TOKEN",
+                "value": "{{_request_csrf_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/auth/resend-verification",
+            "description": "For an unverified test account, invalidates previous unused verification links and attempts another email. Unknown/verified accounts return the same body without sending mail. Use the LATEST issued email token afterward.",
+            "body": {
+              "mode": "raw",
+              "raw": "{{_email_body}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 Email verification - manual token",
+      "description": "Pause to read the email, then run individually. This is not an unattended end-to-end runner. Requires allow_account_changes=true and the latest token.",
+      "item": [
+        {
+          "name": "01 Get CSRF token before verification",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.unset('_csrf_token');",
+                  "pm.collectionVariables.unset('_csrf_base_url');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Response is not cacheable', () => pm.expect((pm.response.headers.get('Cache-Control') || '').toLowerCase()).to.include('no-store'));",
+                  "",
+                  "pm.test('CSRF response has token and expected header name', () => {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(typeof data.token).to.equal('string');",
+                  "    pm.expect(Boolean(data.token)).to.equal(true);",
+                  "    pm.expect(data.header_name).to.equal('X-CSRF-TOKEN');",
+                  "});",
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (typeof data.token === 'string' && data.token && data.header_name === 'X-CSRF-TOKEN') {",
+                  "        pm.collectionVariables.set('_csrf_token', data.token);",
+                  "        pm.collectionVariables.set('_csrf_base_url', pm.variables.get('base_url'));",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/auth/csrf",
+            "description": "Send first. Saves the masked CSRF request token in private working collection variables. Postman must retain the matching SESSION cookie. A fresh GET invalidates no existing valid token but replaces this collection's saved value."
+          }
+        },
+        {
+          "name": "02 Verify the token from your email",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "",
+                  "if (String(pm.variables.get('allow_account_changes')).toLowerCase() !== 'true') {",
+                  "    console.warn('Skipped: account/email operations are opt-in. Set allow_account_changes=true only for your test target.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "",
+                  "const csrfBase = pm.variables.get('base_url');",
+                  "const csrfToken = pm.collectionVariables.get('_csrf_token');",
+                  "if (!csrfToken || pm.collectionVariables.get('_csrf_base_url') !== csrfBase) {",
+                  "    console.warn('Skipped: send a CSRF GET for the current base_url first.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "pm.variables.set('_request_csrf_token', csrfToken);",
+                  "",
+                  "const token = pm.variables.get('verification_token');",
+                  "if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) {",
+                  "    console.warn('Skipped: paste only the raw token from the latest verification email into verification_token.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "pm.variables.set('_verify_body', JSON.stringify({ token: token }));",
+                  "",
+                  "})();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 204', () => pm.response.to.have.status(204));",
+                  "pm.test('Response is not cacheable', () => pm.expect((pm.response.headers.get('Cache-Control') || '').toLowerCase()).to.include('no-store'));",
+                  "",
+                  "pm.test('No response body', () => pm.expect(pm.response.text()).to.equal(''));",
+                  "if (pm.response.code === 204) {",
+                  "    pm.collectionVariables.set('_last_verified_token', pm.variables.get('verification_token'));",
+                  "    pm.collectionVariables.set('_last_verified_base_url', pm.variables.get('base_url'));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-TOKEN",
+                "value": "{{_request_csrf_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/auth/verify-email",
+            "description": "Manual step: paste the latest EMAIL token, not the CSRF token, into verification_token. This changes account state. Requires allow_account_changes=true. On success, retains the token temporarily for the next replay check.",
+            "body": {
+              "mode": "raw",
+              "raw": "{{_verify_body}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "03 Replayed verification token is rejected",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "",
+                  "if (String(pm.variables.get('allow_account_changes')).toLowerCase() !== 'true') {",
+                  "    console.warn('Skipped: account/email operations are opt-in. Set allow_account_changes=true only for your test target.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "",
+                  "const csrfBase = pm.variables.get('base_url');",
+                  "const csrfToken = pm.collectionVariables.get('_csrf_token');",
+                  "if (!csrfToken || pm.collectionVariables.get('_csrf_base_url') !== csrfBase) {",
+                  "    console.warn('Skipped: send a CSRF GET for the current base_url first.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "pm.variables.set('_request_csrf_token', csrfToken);",
+                  "",
+                  "const token = pm.collectionVariables.get('_last_verified_token');",
+                  "if (!token || pm.collectionVariables.get('_last_verified_base_url') !== pm.variables.get('base_url')) {",
+                  "    console.warn('Skipped: successfully verify a token against this base_url before checking replay.');",
+                  "    pm.execution.skipRequest();",
+                  "    return;",
+                  "}",
+                  "pm.variables.set('_verify_body', JSON.stringify({ token: token }));",
+                  "",
+                  "})();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Response is not cacheable', () => pm.expect((pm.response.headers.get('Cache-Control') || '').toLowerCase()).to.include('no-store'));",
+                  "pm.test('Safe INVALID_AUTH_TOKEN response', () => {",
+                  "    pm.expect((pm.response.headers.get('Content-Type') || '').toLowerCase()).to.include('application/problem+json');",
+                  "    pm.expect(pm.response.json().code).to.equal('INVALID_AUTH_TOKEN');",
+                  "});",
+                  "",
+                  "pm.collectionVariables.unset('_last_verified_token');",
+                  "pm.collectionVariables.unset('_last_verified_base_url');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-TOKEN",
+                "value": "{{_request_csrf_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/auth/verify-email",
+            "description": "Uses only the token whose successful verification was recorded by the previous request. Clears that temporary replay copy after receiving a response.",
+            "body": {
+              "mode": "raw",
+              "raw": "{{_verify_body}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

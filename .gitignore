@@ -38,3 +38,7 @@ build/
 !.env.example
 src/main/resources/application-secrets.properties
 src/main/resources/application-*-secrets.properties
+
+### Personal Postman exports ###
+api-tests/postman/*.local.postman_environment.json
+api-tests/postman/*.local.postman_collection.json

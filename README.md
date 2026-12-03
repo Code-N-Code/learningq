@@ -697,3 +697,16 @@ against your development/test environment before deploying.
 
 References: https://docs.spring.io/spring-boot/reference/web/spring-session.html
 and https://docs.spring.io/spring-session/reference/configuration/jdbc.html
+
+# Project roadmaps
+
+See [docs/roadmaps](docs/roadmaps/README.md) for the unchanged original
+user-management PDF and the new course/learning roadmap (PDF and editable
+Markdown). The course track includes C1-C11, enrolment, progress tracking and the
+learning queue, plus Android learning milestones and release-readiness gates.
+
+# Manual API checks with Postman
+
+See [api-tests/postman](api-tests/postman/README.md) for an importable collection,
+local/deployed environment templates, and instructions for testing the
+implemented registration and email verification APIs on another machine.
