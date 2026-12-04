@@ -33,7 +33,7 @@ public class CourseChunk {
     @Column(name = "course_id", nullable = false, updatable = false, length = 16)
     private UUID courseId;
 
-    @Column(name = "sequence_number", nullable = false)
+    @Column(name = "sequence_number", nullable = false, updatable = false)
     private int sequenceNumber;
 
     @Column(nullable = false, length = MAX_TITLE_LENGTH)
@@ -62,29 +62,53 @@ public class CourseChunk {
 
     public static CourseChunk create(UUID courseId, int sequenceNumber, String title, String instructionsMarkdown,
                                      int estimatedMinutes, Instant now) {
-        if (sequenceNumber < 1) {
-            throw new IllegalArgumentException("Chunk sequence number must be positive");
-        }
-        if (title == null || title.isBlank() || title.codePointCount(0, title.length()) > MAX_TITLE_LENGTH) {
-            throw new IllegalArgumentException("Chunk title must contain 1 to 255 characters");
-        }
-        if (instructionsMarkdown == null || instructionsMarkdown.isBlank()) {
-            throw new IllegalArgumentException("Chunk instructions are required");
-        }
-        if (estimatedMinutes < 1 || estimatedMinutes > MAX_ESTIMATED_MINUTES) {
-            throw new IllegalArgumentException("Chunk estimate must be between 1 and 120 minutes");
-        }
-
         CourseChunk chunk = new CourseChunk();
         chunk.courseId = Objects.requireNonNull(courseId, "courseId is required");
         chunk.sequenceNumber = sequenceNumber;
         chunk.title = title;
         chunk.instructionsMarkdown = instructionsMarkdown;
         chunk.estimatedMinutes = estimatedMinutes;
+        chunk.validateForPublication();
         chunk.status = CourseStatus.DRAFT;
         chunk.createdAt = Objects.requireNonNull(now, "now is required").truncatedTo(ChronoUnit.MICROS);
         chunk.updatedAt = chunk.createdAt;
         return chunk;
+    }
+
+    public void validateForPublication() {
+        if (sequenceNumber < 1) {
+            throw new IllegalArgumentException("Chunk sequence number must be positive");
+        }
+        validateText(title, instructionsMarkdown);
+        if (estimatedMinutes < 1 || estimatedMinutes > MAX_ESTIMATED_MINUTES) {
+            throw new IllegalArgumentException("Chunk estimate must be between 1 and 120 minutes");
+        }
+    }
+
+    public void markPublished(Instant now) {
+        if (status != CourseStatus.DRAFT) {
+            throw new IllegalStateException("Only draft chunks can be published");
+        }
+        updatedAt = now.truncatedTo(ChronoUnit.MICROS);
+        status = CourseStatus.PUBLISHED;
+    }
+
+    public void correctText(String title, String instructionsMarkdown, Instant now) {
+        validateText(title, instructionsMarkdown);
+        if (!this.title.equals(title) || !this.instructionsMarkdown.equals(instructionsMarkdown)) {
+            updatedAt = now.truncatedTo(ChronoUnit.MICROS);
+            this.title = title;
+            this.instructionsMarkdown = instructionsMarkdown;
+        }
+    }
+
+    private static void validateText(String title, String instructionsMarkdown) {
+        if (title == null || title.isBlank() || title.codePointCount(0, title.length()) > MAX_TITLE_LENGTH) {
+            throw new IllegalArgumentException("Chunk title must contain 1 to 255 characters");
+        }
+        if (instructionsMarkdown == null || instructionsMarkdown.isBlank()) {
+            throw new IllegalArgumentException("Chunk instructions are required");
+        }
     }
 
     public UUID getId() { return id; }

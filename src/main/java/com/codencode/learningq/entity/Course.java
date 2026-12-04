@@ -33,7 +33,7 @@ public class Course {
     @Column(nullable = false, updatable = false, length = 16)
     private UUID id;
 
-    @Column(nullable = false, length = MAX_SLUG_LENGTH, unique = true)
+    @Column(nullable = false, updatable = false, length = MAX_SLUG_LENGTH, unique = true)
     private String slug;
 
     @Column(nullable = false, length = MAX_TITLE_LENGTH)
@@ -64,9 +64,52 @@ public class Course {
 
     public static Course create(String slug, String title, String description, CourseDifficulty difficulty,
                                 Instant now) {
+        Course course = new Course();
+        course.slug = slug;
+        course.title = title;
+        course.description = description;
+        course.difficulty = difficulty;
+        course.validateForPublication();
+        course.status = CourseStatus.DRAFT;
+        course.createdAt = Objects.requireNonNull(now, "now is required").truncatedTo(ChronoUnit.MICROS);
+        course.updatedAt = course.createdAt;
+        return course;
+    }
+
+    public void validateForPublication() {
         if (slug == null || slug.length() > MAX_SLUG_LENGTH || !SLUG_PATTERN.matcher(slug).matches()) {
             throw new IllegalArgumentException("Course slug must be 1 to 160 lowercase ASCII letters or digits separated by single hyphens");
         }
+        validateText(title, description);
+        Objects.requireNonNull(difficulty, "difficulty is required");
+    }
+
+    public void markPublished(Instant now) {
+        changeStatus(CourseStatus.DRAFT, CourseStatus.PUBLISHED, now);
+    }
+
+    public void markArchived(Instant now) {
+        changeStatus(CourseStatus.PUBLISHED, CourseStatus.ARCHIVED, now);
+    }
+
+    public void correctText(String title, String description, Instant now) {
+        validateText(title, description);
+        if (!this.title.equals(title) || !this.description.equals(description)) {
+            updatedAt = now.truncatedTo(ChronoUnit.MICROS);
+            this.title = title;
+            this.description = description;
+        }
+    }
+
+    private void changeStatus(CourseStatus expected, CourseStatus next, Instant now) {
+        if (status != expected) {
+            throw new IllegalStateException("Cannot change course status from " + status + " to " + next);
+        }
+        updatedAt = now.truncatedTo(ChronoUnit.MICROS);
+        status = next;
+    }
+
+    private static void validateText(String title, String description) {
         if (title == null || title.isBlank() || title.codePointCount(0, title.length()) > MAX_TITLE_LENGTH) {
             throw new IllegalArgumentException("Course title must contain 1 to 255 characters");
         }
@@ -74,16 +117,6 @@ public class Course {
                 || description.getBytes(StandardCharsets.UTF_8).length > MAX_DESCRIPTION_BYTES) {
             throw new IllegalArgumentException("Course description is required and must fit in 65,535 UTF-8 bytes");
         }
-
-        Course course = new Course();
-        course.slug = slug;
-        course.title = title;
-        course.description = description;
-        course.difficulty = Objects.requireNonNull(difficulty, "difficulty is required");
-        course.status = CourseStatus.DRAFT;
-        course.createdAt = Objects.requireNonNull(now, "now is required").truncatedTo(ChronoUnit.MICROS);
-        course.updatedAt = course.createdAt;
-        return course;
     }
 
     public UUID getId() { return id; }

@@ -45,7 +45,7 @@ public class ChunkResource {
     @Column(nullable = false, length = MAX_URL_LENGTH)
     private String url;
 
-    @Column(name = "sequence_number", nullable = false)
+    @Column(name = "sequence_number", nullable = false, updatable = false)
     private int sequenceNumber;
 
     @Column(name = "start_seconds")
@@ -73,28 +73,47 @@ public class ChunkResource {
     public static ChunkResource create(UUID chunkId, ChunkResourceType type, String title, String url,
                                        int sequenceNumber, Integer startSeconds, Integer endSeconds,
                                        String credit, String license, Instant now) {
-        Objects.requireNonNull(type, "resourceType is required");
+        ChunkResource resource = new ChunkResource();
+        resource.chunkId = Objects.requireNonNull(chunkId, "chunkId is required");
+        resource.resourceType = type;
+        resource.title = title;
+        resource.url = validatedUrl(url);
+        resource.sequenceNumber = sequenceNumber;
+        resource.startSeconds = startSeconds;
+        resource.endSeconds = endSeconds;
+        resource.credit = credit;
+        resource.license = license;
+        resource.validateDetails();
+        resource.createdAt = Objects.requireNonNull(now, "now is required").truncatedTo(ChronoUnit.MICROS);
+        resource.updatedAt = resource.createdAt;
+        return resource;
+    }
+
+    public void validateForPublication() {
+        validateDetails();
+        validatedUrl(url);
+    }
+
+    public void correctUrl(String url, Instant now) {
+        String validated = validatedUrl(url);
+        if (!this.url.equals(validated)) {
+            updatedAt = now.truncatedTo(ChronoUnit.MICROS);
+            this.url = validated;
+        }
+    }
+
+    private void validateDetails() {
+        Objects.requireNonNull(resourceType, "resourceType is required");
         if (title == null || title.isBlank()) {
             throw new IllegalArgumentException("Resource title is required");
         }
         if (sequenceNumber < 1) {
             throw new IllegalArgumentException("Resource sequence number must be positive");
         }
-        validateVideoBounds(type, startSeconds, endSeconds);
-
-        ChunkResource resource = new ChunkResource();
-        resource.chunkId = Objects.requireNonNull(chunkId, "chunkId is required");
-        resource.resourceType = type;
-        resource.title = boundedText(title, "Resource title");
-        resource.url = validatedUrl(url);
-        resource.sequenceNumber = sequenceNumber;
-        resource.startSeconds = startSeconds;
-        resource.endSeconds = endSeconds;
-        resource.credit = boundedText(credit, "Resource credit");
-        resource.license = boundedText(license, "Resource license");
-        resource.createdAt = Objects.requireNonNull(now, "now is required").truncatedTo(ChronoUnit.MICROS);
-        resource.updatedAt = resource.createdAt;
-        return resource;
+        validateTextLength(title, "Resource title");
+        validateTextLength(credit, "Resource credit");
+        validateTextLength(license, "Resource license");
+        validateVideoBounds(resourceType, startSeconds, endSeconds);
     }
 
     private static String validatedUrl(String value) {
@@ -129,11 +148,10 @@ public class ChunkResource {
         }
     }
 
-    private static String boundedText(String value, String field) {
+    private static void validateTextLength(String value, String field) {
         if (value != null && value.codePointCount(0, value.length()) > MAX_TEXT_LENGTH) {
             throw new IllegalArgumentException(field + " must contain at most 255 characters");
         }
-        return value;
     }
 
     public UUID getId() { return id; }
